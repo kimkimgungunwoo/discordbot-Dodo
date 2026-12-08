@@ -93,12 +93,11 @@ function settlePayment(g:Game,payer:number,amount:number,creditor:number|null,sp
 }
 function pay(g: Game, amount: number, creditor: number | null, resume: "takeover" | "arrival" | "event" = "takeover", reason: "rent" | "land_tax" = "rent",split:PaymentSplit={}) {
   if(collectorPayment(g,g.turn,amount,creditor)){g.debt=null;g.extraTurn=false;return false;}
-  if(assets(g,g.turn)<amount){
+  if(g.players[g.turn].cash<amount){
     const saved=resolveInsolvency(g,g.turn,creditor,split);
     if(!saved){g.debt=null;g.abilities.movement=null;g.extraTurn=false;checkWin(g);if(g.winner===null)end(g);return false;}
     return true;
   }
-  if (g.players[g.turn].cash < amount) { g.debt = { amount, creditor, resume, reason,...split }; g.phase = "debt"; note(g, `${g.turn + 1}P 지급할 ${amount}만원이 부족합니다. 자산을 매각해주세요.`); return false; }
   settlePayment(g,g.turn,amount,creditor,split);
   return true;
 }
@@ -323,18 +322,11 @@ function mutateAction(g: Game, input: Action, random: () => number = Math.random
     if(receipt>principal)reportMoney(g,property.owner,power(g,property.owner,"investor")?"investor":"glass_cannon",`인수 수입 · ${principal} → ${receipt}만원`,receipt-principal);
     consumeLoss(g,g.turn,cost);transferMoney(g,g.turn,property.owner,cost,principal,receipt); property.owner = g.turn;property.purchasedTurn=g.turnId;delete g.landmarkVisit;for(const gambles of g.abilities.gambles)delete gambles[index];refreshGamble(g,g.turn,index,random); cashback(g, g.turn, cost); g.phase = player.laps>=1?"build":"end"; note(g, `${g.turn + 1}P ${BOARD[index].name} 인수 · ${cost}만원`); checkWin(g);
   } else if (input.action === "sell") {
-    requirePhase("debt"); const tile = input.tile;
-    if (!Number.isInteger(tile) || tile! < 0 || tile! >= BOARD.length || g.properties[tile!].owner !== g.turn) throw new Error("내 지역만 매각할 수 있습니다.");
-    const proceeds = Math.floor(value(g, tile!) / 2); g.properties[tile!] = { owner: null, buildings: 0,locust:g.properties[tile!].locust }; const paid = receiveIncome(g, g.turn, proceeds);
-    note(g, `${BOARD[tile!].name} 매각 · ${paid}만원`);
-    const debt = g.debt!; if (pay(g, debt.amount, debt.creditor, debt.resume, debt.reason,debt)) afterPayment(g, random, catalog);
+    throw new Error("지역과 건물은 매각할 수 없습니다.");
   } else if (input.action === "bankrupt") {
     requirePhase("debt");
-    if (assets(g, g.turn) >= g.debt!.amount) throw new Error("자산 매각으로 지급할 수 있습니다.");
-    const liquidation=assets(g,g.turn);bankCashChange(g,g.turn,liquidation-player.cash);settlePayment(g,g.turn,liquidation,g.debt!.creditor,g.debt!);
-    player.cash = 0; player.bankrupt = true; g.abilities.movement = null; g.abilities.marks = g.abilities.marks.filter(m => m.owner !== g.turn); g.extraTurn = false; g.debt = null;
-    g.properties.forEach((p,i) => { if (p.owner === g.turn) g.properties[i]={owner:null,buildings:0,locust:p.locust}; });
-    note(g, `${g.turn + 1}P 파산`); checkWin(g); if (g.winner === null) end(g,random,catalog);
+    const bill=g.debt!;
+    if(pay(g,bill.amount,bill.creditor,bill.resume,bill.reason,bill))afterPayment(g,random,catalog);
   } else if (input.action === "skip" || input.action === "end") { requirePhase("buy", "build", "takeover", "end"); end(g,random,catalog); }
   else throw new Error("알 수 없는 행동입니다.");
   g.revision++;
@@ -342,6 +334,7 @@ function mutateAction(g: Game, input: Action, random: () => number = Math.random
 /** Only automatic when no legal optional arrival action remains. */
 export function automaticContinuation(g:Game):Action|null {
  if(g.black?.pending.length)return null;
+ if(g.phase==="debt")return {action:"bankrupt"};
  if(canUseConstructionPermit(g))return null;
  if(!["buy","build","takeover","end"].includes(g.phase))return null;
  const seat=g.turn,p=g.players[seat],tile=p.position,property=g.properties[tile],state=g.world.players[seat];
@@ -397,11 +390,7 @@ function chooseAutoAction(g: Game, bot = false): Action {
     }
     return { action: "roll" };
   }
-  if (g.phase === "debt") {
-    if (assets(g, g.turn) < g.debt!.amount) return { action: "bankrupt" };
-    const owned = BOARD.filter(t => g.properties[t.index].owner === g.turn).sort((a, b) => salePriority(g, a.index) - salePriority(g, b.index));
-    return { action: "sell", tile: owned[0].index };
-  }
+  if (g.phase === "debt") return {action:"bankrupt"};
   if (bot && g.phase === "end" && index===9 && power(g,g.turn,"island_owner") && g.abilities.islandOwner===null && cash>=lossAmount(g,g.turn,ISLAND_COST)) return {action:"island_buy"};
   if (bot && g.phase === "buy" && cash >= purchaseCost(g, index) + ((criticalProperty(g, index, g.turn) || g.players.some((p, i) => i !== g.turn && !p.bankrupt && criticalProperty(g, index, i))) ? 0 : SALARY)) return { action: "buy" };
   if (bot && landmarkAvailable(g,index) && cash >= landmarkCost(g, index) + SALARY * 1.5) return { action: "landmark" };
@@ -683,22 +672,17 @@ export function forcedArrival(g: Game, seat: number, random: () => number) {
 function settleForcedPayment(g: Game, seat: number, amount: number, creditor: number | null,split:PaymentSplit={}) {
   const p=g.players[seat];
   if(collectorPayment(g,seat,amount,creditor))return;
-  // Forced displacement has no purchase phase. Liquidate assets only as needed for compulsory payments.
-  for (const tile of BOARD.filter(t => g.properties[t.index].owner===seat).sort((a,b)=>salePriority(g,a.index)-salePriority(g,b.index))) {
-    if(p.cash>=amount) break;
-    const proceeds=saleProceeds(g,tile.index,seat);g.properties[tile.index]={owner:null,buildings:0,locust:g.properties[tile.index].locust};bankCashChange(g,seat,proceeds);
-  }
   if(p.cash<amount){resolveInsolvency(g,seat,creditor,split);checkWin(g);return;}
   settlePayment(g,seat,amount,creditor,split);
 
 }
-/** Insolvency requires a survival ability; ordinary asset sales remain available for payable debt. */
+/** Only cash can pay compulsory bills. Property cannot prevent bankruptcy. */
 function resolveInsolvency(g:Game,seat:number,creditor:number|null,split:PaymentSplit={}){
  if(blackInsolvency(g,seat,creditor))return true;
  const p=g.players[seat];
  const clearAssets=()=>{g.properties.forEach((prop,i)=>{if(prop.owner===seat)g.properties[i]={owner:null,buildings:0,locust:prop.locust};});};
  if(revivePlayer(g,seat)){clearAssets();return true;}
- const liquidation=assets(g,seat);bankCashChange(g,seat,liquidation-p.cash);settlePayment(g,seat,liquidation,creditor,split);clearAssets();p.cash=0;p.bankrupt=true;
+ settlePayment(g,seat,p.cash,creditor,split);clearAssets();p.cash=0;p.bankrupt=true;
  g.abilities.marks=g.abilities.marks.filter(m=>m.owner!==seat);note(g,`${seat+1}P 파산 · 남은 구제·부활 없음`);return false;
 }
 function criticalProperty(g: Game, index: number, seat: number) {
