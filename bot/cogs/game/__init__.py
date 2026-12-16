@@ -21,6 +21,10 @@ from api.dodo import DodoGameStore, DodoStorageError
 log = logging.getLogger(__name__)
 
 
+def game_title(game):
+    return ("" if game == "pathblock" else "도도새") + GAMES[game].label
+
+
 def game_name(room):
     return GAMES[room.get("game", "volleyball")].label
 
@@ -72,7 +76,7 @@ class ModeView(discord.ui.View):
                 item.callback = choose
                 self.add_item(item)
             await interaction.response.edit_message(
-                embed=discord.Embed(title=f"도도새{GAMES[self.game].label} · 봇전", description="난이도를 선택해주세요."), view=self)
+                embed=discord.Embed(title=f"{game_title(self.game)} · 봇전", description="난이도를 선택해주세요."), view=self)
 
     @discord.ui.button(label="대결", style=discord.ButtonStyle.success)
     async def pvp(self, interaction, button):
@@ -285,7 +289,7 @@ class Game(commands.Cog):
         description = "게임 진행 중" if playing else ("시작 대기 · 5분 후 자동 종료" if solo else "참가 대기 · 5분 후 자동 종료")
         if room.get("last_result"):
             description = room["last_result"] + "\n\n" + description
-        embed = discord.Embed(title=f"도도새{game_name(room)}", description=description, color=discord.Color.green())
+        embed = discord.Embed(title=game_title(room.get("game", "volleyball")), description=description, color=discord.Color.green())
         if room.get("game") in ("rummikub", "bomb_battle", "marble"):
             for i, color in enumerate(("🔵", "🔴", "🟢", "🟠")):
                 seat = room["seats"][i] if i < len(room["seats"]) else None
@@ -312,7 +316,7 @@ class Game(commands.Cog):
         self.selection_views.add(view)
         try:
             view.message = await ctx.send(
-                embed=discord.Embed(title=f"도도새{GAMES[game].label}", description="봇전 또는 대결을 선택해주세요."), view=view)
+                embed=discord.Embed(title=game_title(game), description="봇전 또는 대결을 선택해주세요."), view=view)
         except Exception:
             view.stop()
             raise
@@ -400,7 +404,7 @@ class Game(commands.Cog):
         view = None if closed else LobbyView(self, room["roomId"], room["status"] == "PLAYING")
         try:
             message = channel.get_partial_message(room["messageId"])
-            await message.edit(embed=discord.Embed(title=f"도도새{game_name(room)}", description=closed) if closed else self.embed(room), view=view)
+            await message.edit(embed=discord.Embed(title=game_title(room.get("game", "volleyball")), description=closed) if closed else self.embed(room), view=view)
         except discord.HTTPException:
             log.exception("Could not update Dodo lobby message %s", room.get("messageId"))
             if view:
@@ -629,8 +633,8 @@ class Game(commands.Cog):
             room = self.rooms.get(room_id)
             if not room or payload.get("matchId") != room.get("matchId") or not room["handoff"]:
                 return web.json_response({"ok": True})
-            if room.get("game") == "marble":
-                if GAMES["marble"].verify_result(payload, room) is None:
+            if room.get("game") in ("marble", "pathblock"):
+                if GAMES[room["game"]].verify_result(payload, room) is None:
                     return web.json_response({"error": "Invalid completion"}, status=400)
                 room["status"] = "WAITING"
                 room["handoff"] = False
