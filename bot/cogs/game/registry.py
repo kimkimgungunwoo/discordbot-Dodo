@@ -18,6 +18,7 @@ class GameDefinition:
 
 
 GAMES = {
+    "pathblock": GameDefinition("pathblock", "길막기게임", "/pathblock", ("CPU", "PVP"), volleyball.DIFFICULTY_LABELS, augment_marble.verify_result),
     "marble": GameDefinition("marble", "증강마블", "/augment-marble", ("PVP",), {"normal": "중간"}, augment_marble.verify_result),
     "bomb_battle": GameDefinition("bomb_battle", "폭탄전", "/bomb-battle", ("PVP",), bomb_battle.DIFFICULTY_LABELS, bomb_battle.verify_result),
     "alkkagi": GameDefinition("alkkagi", "알까기", "/alkkagi", ("CPU", "PVP"), alkkagi.DIFFICULTY_LABELS, alkkagi.verify_result),

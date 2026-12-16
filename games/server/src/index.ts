@@ -12,6 +12,7 @@ import { BombBattleRoom } from "./bomb-battle-room.js";
 import { AugmentMarbleRoom } from "./augment-marble-room.js";
 import { RummikubRoom } from "./rummikub-room.js";
 
+import { PathRoom } from "./pathblock-room.js";
 import { OthelloRoom } from "./othello-room.js";
 
 import { AlkkagiRoom } from "./alkkagi-room.js";
@@ -55,7 +56,7 @@ export const server = createServer(async (req, res) => {
       rooms.get(value.roomId)?.broadcast({ type: "ROOM_CLOSED", message: "방장이 방을 닫았습니다." });
       const closing = rooms.get(value.roomId);
       if (closing instanceof AugmentMarbleRoom || closing instanceof RummikubRoom || closing instanceof BombBattleRoom) closing.abort("방장이 방을 닫았습니다.");
-      if (closing instanceof OmokRoom || closing instanceof OthelloRoom || closing instanceof AlkkagiRoom || closing instanceof AugmentMarbleRoom || closing instanceof RummikubRoom || closing instanceof BombBattleRoom) closing.dispose();
+      if (closing instanceof OmokRoom || closing instanceof PathRoom || closing instanceof OthelloRoom || closing instanceof AlkkagiRoom || closing instanceof AugmentMarbleRoom || closing instanceof RummikubRoom || closing instanceof BombBattleRoom) closing.dispose();
       if (closing instanceof AugmentMarbleRoom) closing.forget();
       rooms.delete(value.roomId); marbleStore.remove(value.roomId);
       return json(res, 200, { ok: true });
@@ -76,7 +77,7 @@ export const server = createServer(async (req, res) => {
       if (existing && ((Object.keys(existing.definition) as Array<keyof typeof definition>).some(key => key !== "matchId" && JSON.stringify(existing.definition[key]) !== JSON.stringify(definition[key])))) return json(res, 409, { error: "Room conflict" });
       if (!existing && rooms.size >= 200) return json(res, 503, { error: "Room capacity reached" });
       if (existing && definition.matchId && existing.matchId !== definition.matchId) return json(res, 409, { error: "다른 경기가 진행 중입니다." });
-      const room = existing ?? (definition.game === "bomb_battle" ? new BombBattleRoom(definition) : definition.game === "rock_run" ? new RockRunRoom(definition) : definition.game === "alkkagi" ? new AlkkagiRoom(definition) : definition.game === "othello" ? new OthelloRoom(definition) : definition.game === "omok" ? new OmokRoom(definition)
+      const room = existing ?? (definition.game === "bomb_battle" ? new BombBattleRoom(definition) : definition.game === "rock_run" ? new RockRunRoom(definition) : definition.game === "alkkagi" ? new AlkkagiRoom(definition) : definition.game === "pathblock" ? new PathRoom(definition) : definition.game === "othello" ? new OthelloRoom(definition) : definition.game === "omok" ? new OmokRoom(definition)
         : definition.game === "arrow_dodge" ? new ArrowDodgeRoom(definition) : definition.game === "marble" ? new AugmentMarbleRoom(definition, undefined, marbleStore) : definition.game === "rummikub" ? new RummikubRoom(definition) : new RelayRoom(definition));
       rooms.set(definition.roomId, room);
       if (room instanceof AugmentMarbleRoom) room.persist();
@@ -204,7 +205,7 @@ wss.on("connection", socket => {
       else if (message.type === "MARBLE_ACTION" && room instanceof AugmentMarbleRoom) room.handle(peer, message);
       else if (message.type === "MARBLE_PRESENTED" && room instanceof AugmentMarbleRoom) room.presentedBy(peer, message);
       else if (message.type === "RUMMI_ACTION" && room instanceof RummikubRoom) room.handle(peer, message);
-      else if (message.type === "MOVE" && (room instanceof OmokRoom || room instanceof OthelloRoom)) room.move(peer, message);
+      else if (message.type === "MOVE" && (room instanceof OmokRoom || room instanceof PathRoom || room instanceof OthelloRoom)) room.move(peer, message);
       else if (message.type === "INPUT") room!.input(peer, message);
       else if (message.type === "RESULT") room!.report(peer, message);
     } catch (error) {
@@ -224,11 +225,11 @@ const callbacks = setInterval(() => {
     if (room.result && room.finishedAt && Date.now() - room.finishedAt > REMATCH_GRACE_MS) { room.broadcast({ type: "ROOM_CLOSED", message: "재경기 대기 시간이 만료되었습니다." }); if (room instanceof AugmentMarbleRoom || room instanceof BombBattleRoom) room.dispose(); if (room instanceof AugmentMarbleRoom) room.forget(); rooms.delete(roomId); marbleStore.remove(roomId); continue; }
     room.connectionStatus();
     if (!room.result || room.delivered || room.delivering || !process.env.BOT_INTERNAL_URL) continue;
-    room.broadcast({ type: "RESULT_PENDING", result: room.result, message: room instanceof AugmentMarbleRoom?"재경기 준비 중...":"경기 결과 저장 중..." });
+    room.broadcast({ type: "RESULT_PENDING", result: room.result, message: room instanceof PathRoom || room instanceof AugmentMarbleRoom?"재경기 준비 중...":"경기 결과 저장 중..." });
     room.delivering = true;
     void fetch(new URL("/internal/game-results", process.env.BOT_INTERNAL_URL), {
       method: "POST", headers: { Authorization: "Bearer " + secret, "content-type": "application/json" },
-      body: JSON.stringify(room instanceof AugmentMarbleRoom?{roomId:room.result.roomId,matchId:room.result.matchId,completed:true}:room.result), signal: AbortSignal.timeout(5000),
+      body: JSON.stringify(room instanceof PathRoom || room instanceof AugmentMarbleRoom?{roomId:room.result.roomId,matchId:room.result.matchId,completed:true}:room.result), signal: AbortSignal.timeout(5000),
     }).then(response => {
       if (!response.ok) return;
       room.delivered = true;
@@ -241,7 +242,7 @@ const callbacks = setInterval(() => {
 server.listen(Number(process.env.PORT ?? 3001), "0.0.0.0", () => console.log("[activity-server] ready"));
 export function shutdown() {
   clearInterval(callbacks);
-  for (const room of rooms.values()) if (room instanceof OmokRoom || room instanceof OthelloRoom || room instanceof AlkkagiRoom || room instanceof AugmentMarbleRoom || room instanceof RummikubRoom || room instanceof BombBattleRoom) room.dispose();
+  for (const room of rooms.values()) if (room instanceof OmokRoom || room instanceof PathRoom || room instanceof OthelloRoom || room instanceof AlkkagiRoom || room instanceof AugmentMarbleRoom || room instanceof RummikubRoom || room instanceof BombBattleRoom) room.dispose();
   for (const client of wss.clients) client.terminate();
   wss.close(); server.close();
 }
